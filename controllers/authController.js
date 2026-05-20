@@ -1,5 +1,22 @@
 const jwt = require('jsonwebtoken');
+const bcrypt = require('bcryptjs');
+const admin = require('firebase-admin');
 const User = require('../models/User');
+
+// Initialize Firebase Admin if not already initialized
+if (!admin.apps.length) {
+  try {
+    admin.initializeApp({
+      credential: admin.credential.cert({
+        projectId: process.env.FIREBASE_PROJECT_ID,
+        clientEmail: process.env.FIREBASE_CLIENT_EMAIL,
+        privateKey: process.env.FIREBASE_PRIVATE_KEY?.replace(/\\n/g, '\n'),
+      }),
+    });
+  } catch (error) {
+    console.error('Firebase Admin initialization error:', error.message);
+  }
+}
 
 const normalizeEmail = (email) => String(email || '').trim().toLowerCase();
 
@@ -23,75 +40,169 @@ const buildUserPayload = (user) => ({
 });
 
 const authController = {
-  simpleAuth: async (req, res) => {
+  // Login with email and password
+  login: async (req, res) => {
     try {
-      const email = normalizeEmail(req.body.email);
+      const { email, password } = req.body;
+      const normalizedEmail = normalizeEmail(email);
 
-      if (!email) {
+      if (!normalizedEmail) {
         return res.status(400).json({ error: 'Email is required' });
       }
+
+      if (!password) {
+        return res.status(400).json({ error: 'Password is required' });
+      }
+
+      // Find user by email
+      const user = await User.findOne({ email: normalizedEmail });
+
+      if (!user) {
+        return res.status(401).json({ error: 'Invalid email or password' });
+      }
+
+      // Check if user has a password (email/password signup)
+      if (!user.password) {
+        return res.status(401).json({
+          error: 'This account was created with Google. Please sign in with Google.',
+        });
+      }
+
+      // Compare passwords
+      const isPasswordValid = await bcrypt.compare(password, user.password);
+
+      if (!isPasswordValid) {
+        return res.status(401).json({ error: 'Invalid email or password' });
+      }
+
+      // Generate JWT token
+      const jwtToken = buildToken(user);
+
+      res.json({
+        success: true,
+        token: jwtToken,
+        user: buildUserPayload(user),
+      });
+    } catch (error) {
+      console.error('Login Error:', error.message);
+      res.status(500).json({ error: error.message });
+    }
+  },
+
+  // Signup with email, name, and password
+  signup: async (req, res) => {
+    try {
+      const { email, password, name } = req.body;
+      const normalizedEmail = normalizeEmail(email);
+
+      if (!normalizedEmail) {
+        return res.status(400).json({ error: 'Email is required' });
+      }
+
+      if (!password || password.length < 6) {
+        return res
+          .status(400)
+          .json({ error: 'Password must be at least 6 characters long' });
+      }
+
+      if (!name || !name.trim()) {
+        return res.status(400).json({ error: 'Name is required' });
+      }
+
+      // Check if user already exists
+      let user = await User.findOne({ email: normalizedEmail });
+
+      if (user) {
+        return res.status(400).json({ error: 'Email already registered' });
+      }
+
+      // Hash password
+      const hashedPassword = await bcrypt.hash(password, 10);
+
+      // Create new user
+      user = new User({
+        uid: 'user_' + Date.now(),
+        email: normalizedEmail,
+        displayName: name.trim(),
+        password: hashedPassword,
+        role: 'customer',
+      });
+
+      await user.save();
+
+      // Generate JWT token
+      const jwtToken = buildToken(user);
+
+      res.status(201).json({
+        success: true,
+        message: 'Account created successfully',
+        token: jwtToken,
+        user: buildUserPayload(user),
+      });
+    } catch (error) {
+      console.error('Signup Error:', error.message);
+      res.status(500).json({ error: error.message });
+    }
+  },
+
+  // Google authentication
+  googleAuth: async (req, res) => {
+    try {
+      const { idToken } = req.body;
+
+      if (!idToken) {
+        return res.status(400).json({ error: 'ID token is required' });
+      }
+
+      // Verify the ID token with Firebase Admin
+      let decodedToken;
+      try {
+        decodedToken = await admin.auth().verifyIdToken(idToken);
+      } catch (error) {
+        console.error('Firebase token verification error:', error.message);
+        return res.status(401).json({ error: 'Invalid or expired token' });
+      }
+
+      const email = normalizeEmail(decodedToken.email);
+      const uid = decodedToken.uid;
+      const displayName = decodedToken.name || email.split('@')[0];
+      const photoURL = decodedToken.picture || null;
 
       // Check if user exists in DB
       let user = await User.findOne({ email });
 
       if (!user) {
-        // Create new user with default role 'customer'
+        // Create new user from Google data
         user = new User({
-          uid: 'user_' + Date.now(),
+          uid,
           email,
-          displayName: email.split('@')[0],
+          displayName,
+          photoURL,
           role: 'customer',
         });
+        await user.save();
+      } else {
+        // Update user with latest Google data if available
+        if (displayName && !user.displayName) user.displayName = displayName;
+        if (photoURL && !user.photoURL) user.photoURL = photoURL;
+        if (!user.uid) user.uid = uid;
         await user.save();
       }
 
       // Generate JWT token for frontend
-        const jwtToken = buildToken(user);
+      const jwtToken = buildToken(user);
 
       res.json({
         success: true,
+        message: 'Google sign-in successful',
         token: jwtToken,
-          user: buildUserPayload(user),
+        user: buildUserPayload(user),
       });
     } catch (error) {
-      console.error('Auth Error:', error.message);
+      console.error('Google Auth Error:', error.message);
       res.status(500).json({ error: error.message });
     }
   },
-
-    signup: async (req, res) => {
-      try {
-        const email = normalizeEmail(req.body.email);
-
-        if (!email) {
-          return res.status(400).json({ error: 'Email is required' });
-        }
-
-        let user = await User.findOne({ email });
-
-        if (!user) {
-          user = new User({
-            uid: 'user_' + Date.now(),
-            email,
-            displayName: email.split('@')[0],
-            role: 'customer',
-          });
-          await user.save();
-        }
-
-        const jwtToken = buildToken(user);
-
-        res.status(201).json({
-          success: true,
-          message: 'Account created successfully',
-          token: jwtToken,
-          user: buildUserPayload(user),
-        });
-      } catch (error) {
-        console.error('Signup Error:', error.message);
-        res.status(500).json({ error: error.message });
-      }
-    },
 };
 
 module.exports = authController;

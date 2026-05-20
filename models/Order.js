@@ -2,10 +2,14 @@ const mongoose = require('mongoose');
 
 const orderSchema = new mongoose.Schema(
   {
+    userId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      required: true,
+    },
     orderId: {
       type: String,
       required: true,
-      unique: true,
     },
     customerName: {
       type: String,
@@ -67,5 +71,8 @@ const orderSchema = new mongoose.Schema(
     timestamps: true,
   }
 );
+
+// Create compound unique index for orderId per user
+orderSchema.index({ userId: 1, orderId: 1 }, { unique: true });
 
 module.exports = mongoose.model('Order', orderSchema);

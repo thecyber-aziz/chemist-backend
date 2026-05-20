@@ -1,20 +1,20 @@
 const Order = require('../models/Order');
 
 const orderController = {
-  // Get all orders
+  // Get all orders for the authenticated user
   getAllOrders: async (req, res) => {
     try {
       const { search, paymentMethod, sortBy } = req.query;
-      let query = {};
+      const userId = req.user.uid; // Get userId from authenticated user
+
+      let query = { userId };
 
       if (search) {
-        query = {
-          $or: [
-            { orderId: { $regex: search, $options: 'i' } },
-            { customerName: { $regex: search, $options: 'i' } },
-            { phoneNumber: { $regex: search, $options: 'i' } },
-          ],
-        };
+        query.$or = [
+          { orderId: { $regex: search, $options: 'i' } },
+          { customerName: { $regex: search, $options: 'i' } },
+          { phoneNumber: { $regex: search, $options: 'i' } },
+        ];
       }
 
       if (paymentMethod) {
@@ -44,10 +44,18 @@ const orderController = {
   // Get single order by ID
   getOrderById: async (req, res) => {
     try {
-      const order = await Order.findById(req.params.id);
+      const { id } = req.params;
+      const userId = req.user.uid; // Get userId from authenticated user
+
+      const order = await Order.findById(id);
 
       if (!order) {
         return res.status(404).json({ error: 'Order not found' });
+      }
+
+      // Verify that the order belongs to the authenticated user
+      if (order.userId.toString() !== userId) {
+        return res.status(403).json({ error: 'You do not have access to this order' });
       }
 
       res.json(order);
@@ -60,6 +68,7 @@ const orderController = {
   // Create new order
   createOrder: async (req, res) => {
     try {
+      const userId = req.user.uid; // Get userId from authenticated user
       const {
         orderId,
         customerName,
@@ -79,8 +88,8 @@ const orderController = {
         });
       }
 
-      // Check if order already exists
-      const existingOrder = await Order.findOne({ orderId });
+      // Check if order already exists for this user
+      const existingOrder = await Order.findOne({ userId, orderId });
       if (existingOrder) {
         return res.status(400).json({
           error: 'Order with this ID already exists',
@@ -88,6 +97,7 @@ const orderController = {
       }
 
       const newOrder = new Order({
+        userId,
         orderId,
         customerName,
         phoneNumber: phoneNumber || '',
@@ -115,21 +125,29 @@ const orderController = {
   updateOrder: async (req, res) => {
     try {
       const { id } = req.params;
+      const userId = req.user.uid; // Get userId from authenticated user
       const updateData = req.body;
 
-      const order = await Order.findByIdAndUpdate(id, updateData, {
-        new: true,
-        runValidators: true,
-      });
+      const order = await Order.findById(id);
 
       if (!order) {
         return res.status(404).json({ error: 'Order not found' });
       }
 
+      // Verify that the order belongs to the authenticated user
+      if (order.userId.toString() !== userId) {
+        return res.status(403).json({ error: 'You do not have access to this order' });
+      }
+
+      const updatedOrder = await Order.findByIdAndUpdate(id, updateData, {
+        new: true,
+        runValidators: true,
+      });
+
       res.json({
         success: true,
         message: 'Order updated successfully',
-        order,
+        order: updatedOrder,
       });
     } catch (error) {
       console.error('Update Order Error:', error.message);
@@ -141,12 +159,20 @@ const orderController = {
   deleteOrder: async (req, res) => {
     try {
       const { id } = req.params;
+      const userId = req.user.uid; // Get userId from authenticated user
 
-      const order = await Order.findByIdAndDelete(id);
+      const order = await Order.findById(id);
 
       if (!order) {
         return res.status(404).json({ error: 'Order not found' });
       }
+
+      // Verify that the order belongs to the authenticated user
+      if (order.userId.toString() !== userId) {
+        return res.status(403).json({ error: 'You do not have access to this order' });
+      }
+
+      await Order.findByIdAndDelete(id);
 
       res.json({
         success: true,
@@ -159,12 +185,18 @@ const orderController = {
     }
   },
 
-  // Get orders summary/stats
+  // Get orders summary/stats for authenticated user
   getOrderStats: async (req, res) => {
     try {
-      const totalOrders = await Order.countDocuments();
-      const completedOrders = await Order.countDocuments({ status: 'completed' });
+      const userId = req.user.uid; // Get userId from authenticated user
+
+      const totalOrders = await Order.countDocuments({ userId });
+      const completedOrders = await Order.countDocuments({
+        userId,
+        status: 'completed',
+      });
       const totalRevenue = await Order.aggregate([
+        { $match: { userId } },
         {
           $group: {
             _id: null,

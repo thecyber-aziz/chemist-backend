@@ -3,7 +3,8 @@ const authController = require('../controllers/authController');
 
 const router = express.Router();
 
-router.post('/login', authController.simpleAuth);
+router.post('/login', authController.login);
 router.post('/signup', authController.signup);
+router.post('/google', authController.googleAuth);
 
 module.exports = router;

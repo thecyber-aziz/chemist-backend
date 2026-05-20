@@ -14,6 +14,10 @@ const userSchema = new mongoose.Schema(
     },
     displayName: String,
     photoURL: String,
+    password: {
+      type: String,
+      default: null, // null for Google auth users
+    },
     role: {
       type: String,
       enum: ['customer', 'admin'],
