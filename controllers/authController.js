@@ -154,12 +154,15 @@ const authController = {
         return res.status(400).json({ error: 'ID token is required' });
       }
 
+      console.log('[Google Auth] Received ID token, verifying...');
+
       // Verify the ID token with Firebase Admin
       let decodedToken;
       try {
         decodedToken = await admin.auth().verifyIdToken(idToken);
+        console.log('[Google Auth] ✓ Token verified for user:', decodedToken.email);
       } catch (error) {
-        console.error('Firebase token verification error:', error.message);
+        console.error('[Google Auth] ✗ Firebase token verification failed:', error.message);
         return res.status(401).json({ error: 'Invalid or expired token' });
       }
 
@@ -168,11 +171,14 @@ const authController = {
       const displayName = decodedToken.name || email.split('@')[0];
       const photoURL = decodedToken.picture || null;
 
+      console.log('[Google Auth] Processing user:', email);
+
       // Check if user exists in DB
       let user = await User.findOne({ email });
 
       if (!user) {
         // Create new user from Google data
+        console.log('[Google Auth] Creating new user...');
         user = new User({
           uid,
           email,
@@ -181,17 +187,21 @@ const authController = {
           role: 'customer',
         });
         await user.save();
+        console.log('[Google Auth] ✓ New user created');
       } else {
         // Update user with latest Google data if available
+        console.log('[Google Auth] Updating existing user...');
         if (displayName && !user.displayName) user.displayName = displayName;
         if (photoURL && !user.photoURL) user.photoURL = photoURL;
         if (!user.uid) user.uid = uid;
         await user.save();
+        console.log('[Google Auth] ✓ User updated');
       }
 
       // Generate JWT token for frontend
       const jwtToken = buildToken(user);
 
+      console.log('[Google Auth] ✓ Authentication successful for:', email);
       res.json({
         success: true,
         message: 'Google sign-in successful',
@@ -199,7 +209,7 @@ const authController = {
         user: buildUserPayload(user),
       });
     } catch (error) {
-      console.error('Google Auth Error:', error.message);
+      console.error('[Google Auth] ✗ Unexpected error:', error.message);
       res.status(500).json({ error: error.message });
     }
   },
